@@ -76,7 +76,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="运行模式：single（需 --ticker）或 top100；只给 --ticker 时默认 single，无参数默认 top100",
     )
     parser.add_argument("--limit", type=int, default=None, help="top100 模式下仅扫描股票池前 N 只（调试用）")
-    parser.add_argument("--max-analyze", type=int, default=None, help="top100 模式下最多深度分析 N 只异动股")
+    parser.add_argument(
+        "--max-analyze",
+        type=int,
+        default=config.TOP100_MAX_ANALYZE,
+        help="top100 模式下最多深度分析 N 只异动股（默认 5，0 表示不限制）",
+    )
     parser.add_argument("--output-dir", default="reports", help="Markdown 报告输出目录（默认 reports）")
     parser.add_argument("--no-push", action="store_true", help="跳过 PushPlus 推送")
     parser.add_argument("--verbose", action="store_true", help="输出 DEBUG 日志")
@@ -269,7 +274,14 @@ def run_top100(
 ) -> int:
     limit = args.limit if args.limit and args.limit > 0 else len(config.TOP100_TICKERS)
     tickers = list(config.TOP100_TICKERS[: min(limit, len(config.TOP100_TICKERS))])
-    logger.info("运行模式：top100 | 股票池 %d 只 | 前置漏斗 |Alpha|>=%.1f%% 或 量比>=%.1f", len(tickers), config.FILTER_ALPHA_MIN_PCT, config.FILTER_VOLUME_RATIO_MIN)
+    max_analyze = args.max_analyze if args.max_analyze and args.max_analyze > 0 else "不限制"
+    logger.info(
+        "运行模式：top100 | 股票池 %d 只 | 前置漏斗 |Alpha|>=%.1f%% 或 量比>=%.1f | 最多深度分析：%s",
+        len(tickers),
+        config.FILTER_ALPHA_MIN_PCT,
+        config.FILTER_VOLUME_RATIO_MIN,
+        max_analyze,
+    )
 
     ticker_etfs = {config.TICKER_SECTOR_ETF.get(ticker, config.BENCHMARK_ETF) for ticker in tickers}
     ticker_etfs.add(config.BENCHMARK_ETF)
