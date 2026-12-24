@@ -1,6 +1,6 @@
 """主控流水线：单票实测（--ticker MU）与 Top100 异动扫描（--mode top100）。
 
-流程：量化引擎 → Finnhub 新闻降噪 → DeepSeek 投研卡片 → Markdown 落盘 → PushPlus 推送。
+流程：量化引擎 → Finnhub 新闻降噪 → Gemini/DeepSeek 投研卡片 → Markdown 落盘 → PushPlus 推送。
 """
 
 from __future__ import annotations
@@ -218,14 +218,12 @@ def _print_single_result(result: Dict[str, Any]) -> None:
 def _build_services() -> tuple[QuantEngine, NewsFetcher, AIAnalyst, WeChatPusher]:
     engine = QuantEngine()
     news_fetcher = NewsFetcher(api_key=os.getenv("FINNHUB_API_KEY", ""))
-    analyst = AIAnalyst(
-        api_key=os.getenv("DEEPSEEK_API_KEY", ""),
-        base_url=os.getenv("DEEPSEEK_BASE_URL") or None,
-        model=os.getenv("DEEPSEEK_MODEL") or None,
-    )
+    analyst = AIAnalyst()
     pusher = WeChatPusher()
     logger.info(
-        "服务配置：DeepSeek=%s | Finnhub=%s | PushPlus=%s",
+        "服务配置：AI=%s(%s)=%s | Finnhub=%s | PushPlus=%s",
+        analyst.provider_label,
+        analyst.model if analyst.enabled else "-",
         "已配置" if analyst.enabled else "未配置（规则降级）",
         "已配置" if news_fetcher.enabled else "未配置（跳过新闻）",
         "已配置" if pusher.enabled else "未配置（跳过推送）",

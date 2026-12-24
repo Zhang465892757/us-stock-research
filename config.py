@@ -278,3 +278,7 @@ DEEPSEEK_DEFAULT_BASE_URL = "https://api.deepseek.com"
 DEEPSEEK_DEFAULT_MODEL = "deepseek-chat"
 DEEPSEEK_REQUEST_TIMEOUT = 90
 DEEPSEEK_MAX_TOKENS = 1400
+GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"
+GEMINI_REQUEST_TIMEOUT = 150
+GEMINI_MAX_TOKENS = 4096

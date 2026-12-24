@@ -1,6 +1,6 @@
-"""DeepSeek 投研卡片生成器。
+"""AI 投研卡片生成器（Gemini / DeepSeek 双后端）。
 
-有 DEEPSEEK_API_KEY 时调用 OpenAI 兼容的 DeepSeek Chat API；无密钥或调用失败时，
+通过 OpenAI 兼容接口调用 Gemini（默认优先）或 DeepSeek；无密钥或调用失败时，
 自动切换为确定性的量化规则降级卡片（保留完整五段结构与交易纪律），保证流水线不中断。
 """
 
@@ -16,6 +16,33 @@ import config
 from quant_engine import sanitize_for_json
 
 logger = logging.getLogger(__name__)
+
+PROVIDER_SPECS: Dict[str, Dict[str, Any]] = {
+    "gemini": {
+        "label": "Gemini",
+        "key_env": "GEMINI_API_KEY",
+        "base_url_env": "GEMINI_BASE_URL",
+        "model_env": "GEMINI_MODEL",
+        "default_base_url": config.GEMINI_DEFAULT_BASE_URL,
+        "default_model": config.GEMINI_DEFAULT_MODEL,
+        "timeout": config.GEMINI_REQUEST_TIMEOUT,
+        "max_tokens": config.GEMINI_MAX_TOKENS,
+        "temperature": None,
+        "official_hosts": {"https://ai.google.dev", "https://aistudio.google.com", "https://deepmind.google"},
+    },
+    "deepseek": {
+        "label": "DeepSeek",
+        "key_env": "DEEPSEEK_API_KEY",
+        "base_url_env": "DEEPSEEK_BASE_URL",
+        "model_env": "DEEPSEEK_MODEL",
+        "default_base_url": config.DEEPSEEK_DEFAULT_BASE_URL,
+        "default_model": config.DEEPSEEK_DEFAULT_MODEL,
+        "timeout": config.DEEPSEEK_REQUEST_TIMEOUT,
+        "max_tokens": config.DEEPSEEK_MAX_TOKENS,
+        "temperature": 0.25,
+        "official_hosts": {"https://deepseek.com", "https://www.deepseek.com"},
+    },
+}
 
 SYSTEM_PROMPT = """你拥有15年华尔街买方对冲基金首席分析师经验，擅长把量化微观结构、基本面周期与新闻催化做交叉验证。请根据输入数据撰写中文投研卡片。
 硬性规则：
@@ -88,22 +115,54 @@ def _extract_json(payload: Any) -> str:
 
 
 class AIAnalyst:
+    @staticmethod
+    def resolve_provider(provider: Optional[str] = None) -> str:
+        """优先使用显式配置；未配置时：有 Gemini Key 用 Gemini，否则回退 DeepSeek。"""
+        raw = str(provider if provider is not None else os.getenv("LLM_PROVIDER", "")).strip().lower()
+        if raw in PROVIDER_SPECS:
+            return raw
+        if raw:
+            logger.warning("未知 LLM_PROVIDER=%r，已按自动模式处理（优先 Gemini）", raw)
+        if os.getenv("GEMINI_API_KEY", "").strip():
+            return "gemini"
+        if os.getenv("DEEPSEEK_API_KEY", "").strip():
+            return "deepseek"
+        return "gemini"
+
     def __init__(
         self,
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
         model: Optional[str] = None,
         max_chars: int = config.REPORT_MAX_CHARS,
+        provider: Optional[str] = None,
     ) -> None:
-        resolved_key = api_key if api_key is not None else os.getenv("DEEPSEEK_API_KEY", "")
+        # 兼容旧调用：显式传入 DeepSeek 参数的调用方未指定 provider 时仍按 DeepSeek 处理
+        if provider is None and (api_key is not None or base_url is not None or model is not None):
+            provider = "deepseek"
+        self.provider = self.resolve_provider(provider)
+        spec = PROVIDER_SPECS[self.provider]
+        self.provider_label = str(spec["label"])
+        self._max_tokens = int(spec["max_tokens"])
+        self._temperature = spec.get("temperature")
+
+        resolved_key = api_key if api_key is not None else os.getenv(str(spec["key_env"]), "")
         self.api_key = (resolved_key or "").strip()
-        raw_base_url = (base_url or os.getenv("DEEPSEEK_BASE_URL") or config.DEEPSEEK_DEFAULT_BASE_URL).strip()
-        # 官网地址不是 API 网关；误填时回退到官方 OpenAI 兼容端点
-        if raw_base_url.rstrip("/") in {"https://deepseek.com", "https://www.deepseek.com"}:
-            logger.warning("DEEPSEEK_BASE_URL 指向官网而非 API，已改用 %s", config.DEEPSEEK_DEFAULT_BASE_URL)
-            raw_base_url = config.DEEPSEEK_DEFAULT_BASE_URL
+        raw_base_url = (
+            base_url or os.getenv(str(spec["base_url_env"])) or str(spec["default_base_url"])
+        ).strip()
+        # 官网地址不是 API 网关；误填时回退到官方兼容端点
+        if raw_base_url.rstrip("/") in spec["official_hosts"]:
+            logger.warning(
+                "%s 指向官网而非 API，已改用 %s",
+                spec["base_url_env"],
+                spec["default_base_url"],
+            )
+            raw_base_url = str(spec["default_base_url"])
         self.base_url = raw_base_url.rstrip("/")
-        self.model = (model or os.getenv("DEEPSEEK_MODEL") or config.DEEPSEEK_DEFAULT_MODEL).strip()
+        self.model = (
+            model or os.getenv(str(spec["model_env"])) or str(spec["default_model"])
+        ).strip()
         self.max_chars = max_chars
         self._client: Any = None
 
@@ -114,20 +173,40 @@ class AIAnalyst:
                 client_kwargs = {
                     "api_key": self.api_key,
                     "base_url": self.base_url,
-                    "timeout": config.DEEPSEEK_REQUEST_TIMEOUT,
+                    "timeout": spec["timeout"],
                     "max_retries": 1,
                 }
-                try:
-                    self._client = OpenAI(**client_kwargs)
-                except Exception:
+                explicit_proxy = (os.getenv("LLM_PROXY") or "").strip()
+                if explicit_proxy:
                     import httpx
 
-                    # 绕过部分环境下异常 NO_PROXY（如带方括号的 IPv6）触发的 httpx URL 解析错误
-                    direct_http = httpx.Client(trust_env=False, timeout=config.DEEPSEEK_REQUEST_TIMEOUT)
-                    self._client = OpenAI(http_client=direct_http, **client_kwargs)
-                    logger.info("DeepSeek 客户端使用直连 HTTP 模式（忽略本机代理环境变量）")
+                    proxied_http = httpx.Client(
+                        trust_env=False,
+                        proxy=explicit_proxy,
+                        timeout=spec["timeout"],
+                    )
+                    self._client = OpenAI(http_client=proxied_http, **client_kwargs)
+                    logger.info("%s 客户端使用 LLM_PROXY 显式代理", self.provider_label)
+                else:
+                    try:
+                        self._client = OpenAI(**client_kwargs)
+                    except Exception:
+                        import httpx
+
+                        # 绕过部分环境下异常 NO_PROXY（如带方括号的 IPv6）触发的 httpx URL 解析错误
+                        proxy = (os.getenv("HTTPS_PROXY") or os.getenv("https_proxy") or "").strip()
+                        http_kwargs: Dict[str, Any] = {"timeout": spec["timeout"], "trust_env": False}
+                        if proxy:
+                            http_kwargs["proxy"] = proxy
+                        direct_http = httpx.Client(**http_kwargs)
+                        self._client = OpenAI(http_client=direct_http, **client_kwargs)
+                        logger.info(
+                            "%s 客户端使用显式 HTTP 模式（%s）",
+                            self.provider_label,
+                            "使用本机代理" if proxy else "忽略本机代理环境变量",
+                        )
             except Exception as exc:
-                logger.warning("DeepSeek 客户端初始化失败：%s", type(exc).__name__)
+                logger.warning("%s 客户端初始化失败：%s", self.provider_label, type(exc).__name__)
 
     @property
     def enabled(self) -> bool:
@@ -180,14 +259,17 @@ class AIAnalyst:
     # ------------------------------ API ------------------------------
     def _call_api(self, messages: List[Dict[str, str]], max_tokens: int) -> str:
         if self._client is None:
-            raise RuntimeError("DeepSeek client unavailable")
-        response = self._client.chat.completions.create(
-            model=self.model,
-            messages=messages,
-            temperature=0.25,
-            max_tokens=max_tokens,
-            stream=False,
-        )
+            raise RuntimeError(f"{self.provider_label} client unavailable")
+        kwargs: Dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "stream": False,
+        }
+        # Gemini 3.x 已弃用 temperature 采样参数，不传以使用模型默认设置
+        if self._temperature is not None:
+            kwargs["temperature"] = self._temperature
+        response = self._client.chat.completions.create(**kwargs)
         content = response.choices[0].message.content or ""
         return self._sanitize_markdown(content)
 
@@ -303,29 +385,30 @@ class AIAnalyst:
         return name if len(name) <= 24 else "调用异常"
 
     def generate(self, quant: Dict[str, Any], news: Dict[str, Any]) -> str:
+        label = self.provider_label
         if not self.api_key:
-            return self.fallback_report(quant, news, "未配DeepSeek")
+            return self.fallback_report(quant, news, f"未配{label}")
         if self._client is None:
-            return self.fallback_report(quant, news, "DeepSeek不可用")
+            return self.fallback_report(quant, news, f"{label}不可用")
 
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": self._build_user_prompt(quant, news)},
         ]
         try:
-            report = self._call_api(messages, config.DEEPSEEK_MAX_TOKENS)
+            report = self._call_api(messages, self._max_tokens)
             if not self._has_required_sections(report):
-                raise ValueError("DeepSeek 输出缺少必要栏目或标题格式")
+                raise ValueError(f"{label} 输出缺少必要栏目或标题格式")
 
             char_count = self.count_report_chars(report)
             ticker_code = str(quant.get("ticker") or "").upper() or None
-            logger.info("DeepSeek 原始输出：%d 可见字符", char_count)
+            logger.info("%s 原始输出：%d 可见字符", label, char_count)
             if char_count > self.max_chars:
                 finalized = self._finalize_report(report, ticker=ticker_code)
                 if finalized is not None:
                     logger.info("首稿轻度精简成功：%d 可见字符", self.count_report_chars(finalized))
                     return finalized
-                logger.info("内容超过 %d 字符，尝试让 DeepSeek 电报体重写压缩", self.max_chars)
+                logger.info("内容超过 %d 字符，尝试让 %s 电报体重写压缩", self.max_chars, label)
                 current = report
                 for attempt, target in enumerate((self.max_chars - 30, self.max_chars - 60), start=1):
                     compressed = self._compress(current, target=target)
@@ -351,8 +434,8 @@ class AIAnalyst:
             return report
         except Exception as exc:
             short = self._short_error(exc)
-            logger.warning("DeepSeek 生成失败，切换量化规则降级版：%s: %s", type(exc).__name__, short)
-            return self.fallback_report(quant, news, f"DeepSeek失败({short})")
+            logger.warning("%s 生成失败，切换量化规则降级版：%s: %s", label, type(exc).__name__, short)
+            return self.fallback_report(quant, news, f"{label}失败({short})")
 
     # --------------------------- 降级规则版 ---------------------------
     @staticmethod
@@ -526,7 +609,7 @@ class AIAnalyst:
             "区间震荡、等待触发": "区间震荡",
             "空头趋势、防守优先": "空头防守",
         }.get(self._bias_label(quant), self._bias_label(quant))
-        reason_suffix = "" if reason_short in ("规则模式", "未配DeepSeek") else f"：{reason_short}"
+        reason_suffix = "" if reason_short in ("规则模式", f"未配{self.provider_label}") else f"：{reason_short}"
 
         close_value = float(last_close) if isinstance(last_close, (int, float)) else None
         support = vp.get("support")
