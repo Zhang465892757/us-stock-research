@@ -302,12 +302,19 @@ def _fetch_sina_history(ticker: str, period: str) -> pd.DataFrame:
             high_p = float(row["h"])
             low_p = float(row["l"])
             close_p = float(row["c"])
-            volume = float(row.get("v") or 0.0)
+            # 成交量缺失或非数值时丢弃该条记录，绝不伪造为 0。
+            raw_volume = row.get("v")
+            if raw_volume is None or str(raw_volume).strip() == "":
+                continue
+            volume = float(raw_volume)
         except (KeyError, TypeError, ValueError):
             continue
         if not all(math.isfinite(x) and x > 0 for x in (open_p, high_p, low_p, close_p)):
             continue
-        records.append((day, open_p, high_p, low_p, close_p, max(volume, 0.0)))
+        if not math.isfinite(volume):
+            continue
+        # 负成交量保留给统一校验器拒绝，不能静默截断为 0。
+        records.append((day, open_p, high_p, low_p, close_p, volume))
 
     if not records:
         raise DataUnavailableError(f"新浪财经 {ticker} 无有效日线记录")
