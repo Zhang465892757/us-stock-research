@@ -164,6 +164,7 @@ def _period_rank(period: str) -> int:
 # 行情下载与清洗
 # ---------------------------------------------------------------------------
 def _normalize_ohlcv(df: pd.DataFrame) -> Optional[pd.DataFrame]:
+    """标准化日线 OHLCV；任何关键字段缺失或结构异常时拒绝整批数据。"""
     if not isinstance(df, pd.DataFrame) or df.empty:
         return None
 
@@ -178,40 +179,47 @@ def _normalize_ohlcv(df: pd.DataFrame) -> Optional[pd.DataFrame]:
                 used.add(_COLUMN_MAP[key])
                 break
 
-    if "Close" not in used:
+    required = ("Open", "High", "Low", "Close", "Volume")
+    if any(column not in used for column in required):
         return None
 
     clean = df[list(mapped.keys())].copy()
     clean.columns = list(mapped.values())
     clean = clean.loc[:, ~clean.columns.duplicated(keep="first")]
+    clean = clean[list(required)]
 
-    for col in ("Open", "High", "Low", "Close", "Volume"):
-        if col in clean.columns:
-            clean[col] = pd.to_numeric(clean[col], errors="coerce")
+    for col in required:
+        clean[col] = pd.to_numeric(clean[col], errors="coerce")
 
     try:
-        index = pd.to_datetime(clean.index)
-        if getattr(index, "tz", None) is not None:
+        index = pd.DatetimeIndex(pd.to_datetime(clean.index, errors="coerce"))
+        if index.hasnans:
+            return None
+        if index.tz is not None:
             index = index.tz_localize(None)
         clean.index = index
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
-    clean = clean[~clean.index.duplicated(keep="last")].sort_index()
-    clean = clean.dropna(subset=["Close"])
-    clean = clean[clean["Close"] > 0]
-    if clean.empty:
+    # 不静默去重或重排：这些情况可能掩盖上游数据源问题。
+    if clean.index.has_duplicates or not clean.index.is_monotonic_increasing:
         return None
 
-    for col in ("Open", "High", "Low"):
-        if col not in clean.columns:
-            clean[col] = clean["Close"]
-        clean[col] = clean[col].fillna(clean["Close"])
-    if "Volume" not in clean.columns:
-        clean["Volume"] = 0.0
-    clean["Volume"] = clean["Volume"].fillna(0.0).clip(lower=0.0)
+    values = clean.to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        return None
 
-    return clean[["Open", "High", "Low", "Close", "Volume"]].astype(float)
+    prices = clean[["Open", "High", "Low", "Close"]]
+    if (prices <= 0).any().any() or (clean["Volume"] < 0).any():
+        return None
+
+    # OHLC 必须满足真实 K 线的价格边界关系。
+    if (clean["High"] < clean[["Open", "Close", "Low"]].max(axis=1)).any():
+        return None
+    if (clean["Low"] > clean[["Open", "Close", "High"]].min(axis=1)).any():
+        return None
+
+    return clean.astype(float)
 
 
 def _extract_ticker_frame(raw: Any, ticker: str) -> Optional[pd.DataFrame]:
