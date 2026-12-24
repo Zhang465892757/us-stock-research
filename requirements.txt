@@ -1,0 +1,7 @@
+yfinance>=0.2.54,<1.0
+pandas>=2.2,<3.0
+numpy>=1.26,<3.0
+scipy>=1.11,<2.0
+requests>=2.31,<3.0
+openai>=1.35,<3.0
+python-dotenv>=1.0,<2.0
