@@ -18,7 +18,7 @@ TOP100_TICKERS = (
     "AMAT", "COP", "DHR", "SYK", "ETN", "LMT", "VRTX", "TJX", "BLK", "C",
     "PANW", "MU", "ADI", "BSX", "GILD", "MDT", "CB", "PLD", "PLTR", "CRWD",
     "APP", "ABNB", "SHOP", "TSM", "ASML", "SAP", "TMUS", "DE", "BMY", "SCHW",
-    "PGR", "ELV", "KLAC", "LRCX", "REGN", "SBUX", "MDLZ", "APH", "ANET", "MELI",
+    "PGR", "ELV", "KLAC", "LRCX", "REGN", "SBUX", "ANT", "APH", "ANET", "MELI",
 )
 
 # ---------------------------------------------------------------------------
@@ -72,6 +72,7 @@ TICKER_SECTOR_ETF = {
     "SAP": "XLK", "TMUS": "XLC", "DE": "XLI", "BMY": "XLV", "SCHW": "XLF",
     "PGR": "XLF", "ELV": "XLV", "KLAC": "SOXX", "LRCX": "SOXX", "REGN": "XBI",
     "SBUX": "XLY", "MDLZ": "XLP", "APH": "XLK", "ANET": "XLK", "MELI": "XLY",
+    "ANT": "IGV",
 }
 
 # ---------------------------------------------------------------------------
@@ -189,6 +190,7 @@ FILTER_ALPHA_MIN_PCT = 2.0
 FILTER_VOLUME_RATIO_MIN = 1.5
 
 ATR_PERIOD = 14
+MIN_HISTORY_DAYS = 15
 VPVR_LOOKBACK_DAYS = 60
 VPVR_BINS = 30
 VPVR_VALUE_AREA_RATIO = 0.70

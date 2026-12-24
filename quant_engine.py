@@ -563,8 +563,10 @@ class QuantEngine:
 
         if frame is None or frame.empty:
             raise DataUnavailableError(f"{ticker} 行情为空（代码可能无效或数据源受限）")
-        if len(frame) < 30:
-            raise DataUnavailableError(f"{ticker} 有效交易日仅 {len(frame)} 天，不足以计算指标")
+        if len(frame) < config.MIN_HISTORY_DAYS:
+            raise DataUnavailableError(
+                f"{ticker} 有效交易日仅 {len(frame)} 天，少于最低要求 {config.MIN_HISTORY_DAYS} 天"
+            )
 
         self._history_cache[ticker] = {"period": period, "df": frame}
         self._history_source[ticker] = source
