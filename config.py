@@ -18,7 +18,7 @@ TOP100_TICKERS = (
     "AMAT", "COP", "DHR", "SYK", "ETN", "LMT", "VRTX", "TJX", "BLK", "C",
     "PANW", "MU", "ADI", "BSX", "GILD", "MDT", "CB", "PLD", "PLTR", "CRWD",
     "APP", "ABNB", "SHOP", "TSM", "ASML", "SAP", "TMUS", "DE", "BMY", "SCHW",
-    "PGR", "ELV", "KLAC", "LRCX", "REGN", "SBUX", "ANT", "APH", "ANET", "MELI",
+    "PGR", "ELV", "KLAC", "LRCX", "SPCX", "SBUX", "ANT", "APH", "ANET", "MELI",
 )
 
 # ---------------------------------------------------------------------------
@@ -70,7 +70,7 @@ TICKER_SECTOR_ETF = {
     "MDT": "XLV", "CB": "XLF", "PLD": "XLRE", "PLTR": "IGV", "CRWD": "CIBR",
     "APP": "IGV", "ABNB": "XLY", "SHOP": "XLY", "TSM": "SOXX", "ASML": "SOXX",
     "SAP": "XLK", "TMUS": "XLC", "DE": "XLI", "BMY": "XLV", "SCHW": "XLF",
-    "PGR": "XLF", "ELV": "XLV", "KLAC": "SOXX", "LRCX": "SOXX", "REGN": "XBI",
+    "PGR": "XLF", "ELV": "XLV", "KLAC": "SOXX", "LRCX": "SOXX", "SPCX": "XLC",
     "SBUX": "XLY", "MDLZ": "XLP", "APH": "XLK", "ANET": "XLK", "MELI": "XLY",
     "ANT": "IGV",
 }
