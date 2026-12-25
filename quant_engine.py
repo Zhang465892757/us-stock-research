@@ -1253,7 +1253,7 @@ class QuantEngine:
 
     def _get_ttm_cashflow_statement(self, ticker: str) -> Optional[pd.DataFrame]:
         """Fetch only Yahoo's explicitly trailing-twelve-month cash-flow statement."""
-        key = (ticker, "cashflow")
+        key = (ticker, "cashflow_ttm")
         if key in self._statement_cache:
             return self._statement_cache[key]
 
@@ -1305,6 +1305,7 @@ class QuantEngine:
             fcf_yield = fcf / market_cap * 100.0
         fcf_yield_unavailable_reason = (
             None if fcf_yield is not None
+            else "market_cap_unavailable" if fcf_period_basis == "provider_reported_trailing_twelve_months"
             else "fcf_period_unverified" if fcf is not None
             else "ttm_cashflow_unavailable"
         )
@@ -1335,6 +1336,7 @@ class QuantEngine:
             "fcf_b": _round_opt(fcf / 1e9, 2) if fcf is not None else None,
             "fcf_source": fcf_source,
             "fcf_period_basis": fcf_period_basis,
+            "fcf_period_end": self._statement_period_metadata(cashflow_statement)["period_end"],
             "fcf_yield_pct": _round_opt(fcf_yield, 2),
             "fcf_yield_available": fcf_yield is not None,
             "fcf_yield_unavailable_reason": fcf_yield_unavailable_reason,
