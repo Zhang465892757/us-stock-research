@@ -1573,6 +1573,22 @@ class QuantEngine:
         return frame
 
     @staticmethod
+    def _mid_quote_prices(bid: np.ndarray, ask: np.ndarray) -> np.ndarray:
+        """只用有效双边报价计算中间价；不以可能陈旧的 Last 成交价兜底。"""
+        bid = np.asarray(bid, dtype=float)
+        ask = np.asarray(ask, dtype=float)
+        if bid.shape != ask.shape:
+            raise ValueError("bid/ask shape mismatch")
+        valid = (
+            np.isfinite(bid)
+            & np.isfinite(ask)
+            & (bid > 0)
+            & (ask > 0)
+            & (ask >= bid)
+        )
+        return np.where(valid, (bid + ask) / 2.0, np.nan)
+
+    @staticmethod
     def _estimate_implied_vols(
         prices: np.ndarray, spot: float, strikes: np.ndarray, tenor: float, right: str
     ) -> np.ndarray:
@@ -1666,8 +1682,8 @@ class QuantEngine:
             for right, prefix in (("call", "c_"), ("put", "p_")):
                 bid = column(prefix + "Bid")
                 ask = column(prefix + "Ask")
-                last = column(prefix + "Last")
-                mid = np.where((bid > 0) & (ask > 0), (bid + ask) / 2.0, last)
+                # Last 可能是陈旧成交；缺失、零价或交叉报价均不用于反推 IV。
+                mid = self._mid_quote_prices(bid, ask)
                 iv = self._estimate_implied_vols(mid, spot, strikes, tenor, right)
                 oi = column(prefix + "Openinterest")
                 volume = column(prefix + "Volume")

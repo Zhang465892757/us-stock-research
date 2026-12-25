@@ -64,6 +64,26 @@ class OptionInputIntegrityTests(unittest.TestCase):
         self.assertTrue(bool(result.iloc[0]["gex_input_valid"]))
         self.assertEqual(float(result.iloc[0]["gex"]), 0.0)
 
+    def test_mid_quote_requires_valid_two_sided_market(self):
+        bid = np.array([1.0, 0.0, 1.2, np.nan, 2.0])
+        ask = np.array([1.2, 0.5, 1.1, 1.5, np.inf])
+
+        result = QuantEngine._mid_quote_prices(bid, ask)
+
+        self.assertAlmostEqual(result[0], 1.1)
+        self.assertTrue(np.isnan(result[1]))
+        self.assertTrue(np.isnan(result[2]))  # crossed market
+        self.assertTrue(np.isnan(result[3]))
+        self.assertTrue(np.isnan(result[4]))
+
+    def test_last_trade_is_not_used_when_two_sided_quote_is_unavailable(self):
+        # Nasdaq loader must not fall back to Last; the quote helper returns NaN.
+        result = QuantEngine._mid_quote_prices(
+            np.array([np.nan, 0.0]), np.array([np.nan, 1.5])
+        )
+
+        self.assertTrue(np.isnan(result).all())
+
 
 if __name__ == "__main__":
     unittest.main()
