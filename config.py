@@ -84,6 +84,27 @@ TICKER_SECTOR_ETF = {
 # 当前图谱缺少逐条可追溯的一手证据；所有关系统一标记为行业推断，不能解读为已核实的直接客户/供应商关系。
 SUPPLY_CHAIN_RELATIONSHIP_STATUS = "unverified_industry_inference"
 
+# 仅录入公司一手披露可直接支持的具体边；未列出的边继续按行业推断处理。
+# 证据截至日期是本项目最近一次人工核验日期，不代表关系永久有效。
+SUPPLY_CHAIN_EDGE_EVIDENCE = {
+    ("NVDA", "TSM"): {
+        "relationship_type": "wafer_foundry_partner",
+        "evidence_status": "verified_company_disclosure",
+        "source_url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm",
+        "source_title": "NVIDIA FY2026 Form 10-K",
+        "source_date": "2026-02-25",
+        "last_verified": "2026-12-25",
+    },
+    ("NVDA", "MU"): {
+        "relationship_type": "memory_supplier",
+        "evidence_status": "verified_company_disclosure",
+        "source_url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm",
+        "source_title": "NVIDIA FY2026 Form 10-K",
+        "source_date": "2026-02-25",
+        "last_verified": "2026-12-25",
+    },
+}
+
 #    upstream  = 上游供应商/设备材料方；downstream = 下游客户/需求方
 # ---------------------------------------------------------------------------
 SUPPLY_CHAIN_MAP = {
