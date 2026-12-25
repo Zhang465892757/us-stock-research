@@ -1337,7 +1337,9 @@ class QuantEngine:
             roe_pct = raw_roe * 100.0
         info_source = getattr(self, "_info_source", {}).get(ticker, "")
         roe_source = (
-            info_source + ".info.returnOnEquity"
+            "yfinance.info.returnOnEquity"
+            if roe_pct is not None and "yfinance" in info_source.split("+")
+            else info_source + ".info.returnOnEquity"
             if roe_pct is not None and info_source
             else "provider_returnOnEquity_unverified" if roe_pct is not None
             else "missing"
