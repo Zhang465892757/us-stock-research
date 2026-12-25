@@ -990,6 +990,50 @@ class QuantEngine:
                     return value
         return None
 
+    @staticmethod
+    def _find_statement_value_at_period(
+        statement: Optional[pd.DataFrame],
+        labels: Sequence[str],
+        period_end: str,
+    ) -> Optional[float]:
+        """Read a financial value only from the exact requested report date."""
+        if statement is None or statement.empty or not period_end:
+            return None
+        target = pd.to_datetime(period_end, errors="coerce")
+        if pd.isna(target):
+            return None
+        matching_columns = []
+        for column in statement.columns:
+            parsed = pd.to_datetime(column, errors="coerce")
+            if not pd.isna(parsed) and parsed.date() == target.date():
+                matching_columns.append(column)
+        if len(matching_columns) != 1:
+            return None
+        column = matching_columns[0]
+
+        def normalize(label: Any) -> str:
+            return re.sub(r"[^a-z0-9]+", "", str(label).lower())
+
+        lookup: Dict[str, Any] = {}
+        for idx in statement.index:
+            lookup.setdefault(normalize(idx), idx)
+        for label in labels:
+            key = normalize(label)
+            if key not in lookup:
+                continue
+            row = statement.loc[lookup[key]]
+            if isinstance(row, pd.DataFrame):
+                if len(row) != 1:
+                    return None
+                row = row.iloc[0]
+            raw_value = row[column]
+            if isinstance(raw_value, pd.Series):
+                return None
+            value = _to_float(pd.to_numeric(raw_value, errors="coerce"))
+            if value is not None and np.isfinite(value):
+                return value
+        return None
+
     # --------------------- 维度 1：量价结构与筹码 ---------------------
     def _volume_price_structure(self, df: pd.DataFrame) -> Dict[str, Any]:
         close = df["Close"].astype(float)
@@ -1161,9 +1205,16 @@ class QuantEngine:
         ):
             return None, "statement_period_mismatch_or_unverified"
 
-        ebit = self._find_statement_value(income, ["EBIT", "Operating Income", "OperatingIncome"])
-        pretax = self._find_statement_value(income, ["Pretax Income", "Income Before Tax"])
-        tax = self._find_statement_value(income, ["Tax Provision", "Income Tax Expense"])
+        period_end = income_period["period_end"]
+        ebit = self._find_statement_value_at_period(
+            income, ["EBIT", "Operating Income", "OperatingIncome"], period_end
+        )
+        pretax = self._find_statement_value_at_period(
+            income, ["Pretax Income", "Income Before Tax"], period_end
+        )
+        tax = self._find_statement_value_at_period(
+            income, ["Tax Provision", "Income Tax Expense"], period_end
+        )
         if ebit is None or pretax is None or tax is None or pretax <= 0:
             return None, "missing_income_tax_inputs"
         tax_rate = tax / pretax
@@ -1173,8 +1224,8 @@ class QuantEngine:
 
         # Never mix provider .info values with statement values: all capital inputs
         # must come from the same dated balance-sheet statement.
-        total_debt = self._find_statement_value(balance, ["Total Debt"])
-        equity = self._find_statement_value(
+        total_debt = self._find_statement_value_at_period(balance, ["Total Debt"], period_end)
+        equity = self._find_statement_value_at_period(
             balance,
             [
                 "Stockholders Equity",
@@ -1182,14 +1233,16 @@ class QuantEngine:
                 "Common Stock Equity",
                 "Total Equity Gross Minority Interest",
             ],
+            period_end,
         )
-        cash = self._find_statement_value(
+        cash = self._find_statement_value_at_period(
             balance,
             [
                 "Cash And Cash Equivalents",
                 "Cash Cash Equivalents And Short Term Investments",
                 "Cash Financial",
             ],
+            period_end,
         )
         if total_debt is None or equity is None or cash is None:
             return None, "missing_same_period_balance_inputs"
