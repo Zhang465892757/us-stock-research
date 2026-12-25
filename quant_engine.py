@@ -81,6 +81,28 @@ class DataUnavailableError(RuntimeError):
     """行情数据不足以完成量化分析时抛出。"""
 
 
+def _history_data_policy(source: str) -> Dict[str, str]:
+    """描述历史价格与成交量口径；不对供应商成交量做未经验证的二次调整。"""
+    normalized_source = str(source or "unknown").strip().lower()
+    if normalized_source == "yahoo":
+        return {
+            "price_basis": "Yahoo Finance OHLC with yfinance auto_adjust=True; OHLC is adjusted using Yahoo's adjusted-close ratio, which reflects split and dividend adjustments.",
+            "volume_basis": "Yahoo-reported daily Volume; yfinance auto_adjust does not transform the Volume column.",
+            "volume_corporate_action_status": "Provider-side split adjustment is not independently verified by this pipeline; no additional local volume adjustment is applied.",
+        }
+    if normalized_source == "sina":
+        return {
+            "price_basis": "Sina Finance daily OHLC; corporate-action adjustment basis is unverified.",
+            "volume_basis": "Sina Finance reported daily Volume; adjustment basis is unverified.",
+            "volume_corporate_action_status": "Unverified; no local adjustment is applied.",
+        }
+    return {
+        "price_basis": "Unknown; source-specific adjustment basis is unavailable.",
+        "volume_basis": "Unknown; source-specific volume basis is unavailable.",
+        "volume_corporate_action_status": "Unknown; no local adjustment is applied.",
+    }
+
+
 # ---------------------------------------------------------------------------
 # 通用工具
 # ---------------------------------------------------------------------------
@@ -2088,6 +2110,7 @@ class QuantEngine:
             "data_quality": {
                 "history_rows": int(len(history)),
                 "history_source": history_source,
+                **_history_data_policy(history_source),
                 "fundamentals_source": self._info_source.get(ticker),
                 "options_source": options.get("source"),
                 "warnings": warnings,
