@@ -445,6 +445,16 @@ def _score_lower_better(value: Optional[float], good: float, bad: float) -> Opti
     return float(np.clip((bad - value) / (bad - good) * 100.0, 0.0, 100.0))
 
 
+def _expanding_zscore(values: pd.Series, min_periods: int = 60) -> pd.Series:
+    """逐时点扩展标准化；每个日期只使用当日及之前的观测，避免未来数据泄漏。"""
+    numeric = pd.to_numeric(values, errors="coerce").astype(float)
+    expanding = numeric.expanding(min_periods=min_periods)
+    mean = expanding.mean()
+    std = expanding.std(ddof=1).replace(0.0, np.nan)
+    result = (numeric - mean) / std
+    return result.replace([np.inf, -np.inf], np.nan)
+
+
 # ---------------------------------------------------------------------------
 # 量化引擎
 # ---------------------------------------------------------------------------
@@ -1876,12 +1886,9 @@ class QuantEngine:
 
         returns_series = pd.Series(values, index=returns.index)
         vol15 = returns_series.rolling(window, min_periods=window).std(ddof=1)
-        vol_mean = _to_float(vol15.mean())
-        vol_std = _to_float(vol15.std(ddof=1))
-        if vol_mean is None or vol_std is None or vol_std <= 1e-12:
-            vol_z = pd.Series(0.0, index=returns.index, dtype=float)
-        else:
-            vol_z = (vol15 - vol_mean) / vol_std
+        # 不能用整段 10 年数据统一标准化历史样本，否则早期样本会泄漏未来波动率。
+        # expanding z-score 在每个日期只引用当时及之前的波动率观测。
+        vol_z = _expanding_zscore(vol15, min_periods=60)
 
         def build_feature(window_values: np.ndarray, vz: float) -> np.ndarray:
             mean = float(np.mean(window_values))
@@ -1984,7 +1991,8 @@ class QuantEngine:
 
         return {
             "available": True,
-            "method": "15日标准化收益率(15维)+15日已实现波动率z分(1维)，余弦相似度取Top15；排除最近30个交易日",
+            "method": "15日标准化收益率(15维)+逐时点扩展标准化的15日已实现波动率z分(1维)，余弦相似度取Top15；排除最近30个交易日",
+            "volatility_normalization": "point-in-time expanding z-score; min_periods=60; no future observations",
             "window_days": window,
             "feature_dim": window + 1,
             "top_n_requested": top_n,
