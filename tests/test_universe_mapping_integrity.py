@@ -36,6 +36,10 @@ class UniverseMappingIntegrityTests(unittest.TestCase):
         )
         self.assertIn("not an official industry classification", config.TICKER_SECTOR_ETF_NOTE)
 
+    def test_medical_device_companies_use_medical_device_proxy(self):
+        for ticker in ("MDT", "BSX", "SYK", "ISRG"):
+            self.assertEqual(config.TICKER_SECTOR_ETF[ticker], "IHI")
+
     def test_insurers_use_insurance_industry_proxy(self):
         self.assertEqual(config.TICKER_SECTOR_ETF["CB"], "KIE")
         self.assertEqual(config.TICKER_SECTOR_ETF["PGR"], "KIE")
