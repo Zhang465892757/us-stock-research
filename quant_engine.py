@@ -505,27 +505,12 @@ class QuantEngine:
                 time.sleep(config.RATE_LIMIT_SECONDS)
 
         if failed:
-            still_failed: List[str] = []
-            recovered: List[str] = []
-            for idx, ticker in enumerate(failed):
-                try:
-                    frame = _fetch_sina_history(ticker, period)
-                except Exception:
-                    still_failed.append(ticker)
-                    continue
-                self._history_cache[ticker] = {"period": period, "df": frame}
-                self._history_source[ticker] = "sina"
-                recovered.append(ticker)
-                fetched += 1
-                if len(failed) > 1 and idx < len(failed) - 1:
-                    time.sleep(0.15)
-            if recovered:
-                logger.warning(
-                    "Yahoo 批量行情不可用，已回退新浪财经 %d 只: %s",
-                    len(recovered),
-                    ", ".join(recovered[:12]),
-                )
-            failed = still_failed
+            # 新浪美股日K的复权口径尚未得到可靠验证，不能与 Yahoo 自动复权行情混用。
+            # 在口径确认前采取 fail-closed：保留失败状态，不将新浪数据送入指标或回测。
+            logger.warning(
+                "Yahoo 批量行情不可用；因新浪美股日线复权口径未核实，跳过备用源: %s",
+                ", ".join(failed[:12]),
+            )
 
         if failed:
             logger.warning("行情预取未获得有效数据(%d): %s", len(failed), ", ".join(failed[:12]))
@@ -566,15 +551,11 @@ class QuantEngine:
                 last_error = exc
 
         if frame is None or frame.empty:
-            try:
-                frame = _fetch_sina_history(ticker, period)
-                source = "sina"
-                logger.warning("%s Yahoo 行情不可用，已回退新浪财经日线", ticker)
-            except Exception as exc:
-                yahoo_reason = type(last_error).__name__ if last_error else "empty"
-                raise DataUnavailableError(
-                    f"{ticker} 无法获取行情: Yahoo={yahoo_reason}; 新浪回退失败={type(exc).__name__}"
-                ) from exc
+            yahoo_reason = type(last_error).__name__ if last_error else "empty"
+            raise DataUnavailableError(
+                f"{ticker} 无法获取可信行情: Yahoo={yahoo_reason}; "
+                "新浪备用行情复权口径未核实，已安全停用，避免混用导致历史收益率和指标失真"
+            )
 
         if frame is None or frame.empty:
             raise DataUnavailableError(f"{ticker} 行情为空（代码可能无效或数据源受限）")
