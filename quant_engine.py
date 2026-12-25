@@ -1744,8 +1744,13 @@ class QuantEngine:
         all_calls = pd.concat(call_frames, ignore_index=True) if call_frames else pd.DataFrame()
         all_puts = pd.concat(put_frames, ignore_index=True) if put_frames else pd.DataFrame()
         all_frames = [frame for frame in (all_calls, all_puts) if not frame.empty]
-        oi_data_complete = bool(all_frames) and all(frame["open_interest"].notna().all() for frame in all_frames)
-        gex_data_complete = bool(all_frames) and all(frame["gex_input_valid"].all() for frame in all_frames)
+        both_option_sides_present = not all_calls.empty and not all_puts.empty
+        oi_data_complete = both_option_sides_present and all(
+            frame["open_interest"].notna().all() for frame in all_frames
+        )
+        gex_data_complete = both_option_sides_present and all(
+            frame["gex_input_valid"].all() for frame in all_frames
+        )
 
         def sum_known(series: pd.Series) -> float:
             return series.sum(min_count=1)
