@@ -767,12 +767,12 @@ class QuantEngine:
 
         fcf = (ocf - abs(capex)) * scale if ocf is not None and capex is not None else None
         # Nasdaq's current table-row parser does not establish fiscal-period
-        # alignment across income and balance-sheet tables. Do not synthesize
-        # ROIC from potentially mismatched periods or incomplete debt/cash rows.
+        # alignment across income and balance-sheet tables. It also exposes only
+        # one equity balance, not average equity; do not synthesize ROE or ROIC.
         total_debt = None
         total_cash = None
         roic: Optional[float] = None
-        roe = (net_income / equity) if net_income is not None and equity and equity > 0 else None
+        roe = None
 
         yearly_rows = (((forecast_payload.get("data") or {}).get("yearlyForecast") or {}).get("rows") or [])
         forecasts: List[Tuple[str, float]] = []
@@ -1335,6 +1335,13 @@ class QuantEngine:
         raw_roe = _to_float(info.get("returnOnEquity"))
         if raw_roe is not None:
             roe_pct = raw_roe * 100.0
+        info_source = getattr(self, "_info_source", {}).get(ticker, "")
+        roe_source = (
+            info_source + ".info.returnOnEquity"
+            if roe_pct is not None and info_source
+            else "provider_returnOnEquity_unverified" if roe_pct is not None
+            else "missing"
+        )
         roic_pct, roic_source = self._estimate_roic(ticker, info)
 
         forward_pe = _to_float(info.get("forwardPE"))
@@ -1364,7 +1371,7 @@ class QuantEngine:
             "fcf_yield_available": fcf_yield is not None,
             "fcf_yield_unavailable_reason": fcf_yield_unavailable_reason,
             "roe_pct": _round_opt(roe_pct, 2),
-            "roe_source": "yfinance.info.returnOnEquity" if roe_pct is not None else "missing",
+            "roe_source": roe_source,
             "roe_period_basis": "provider_defined_not_independently_verified" if roe_pct is not None else "unavailable",
             "roic_pct": _round_opt(roic_pct, 2),
             "roic_source": roic_source,
