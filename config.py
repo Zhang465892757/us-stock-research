@@ -68,10 +68,10 @@ TICKER_SECTOR_ETF = {
     "TXN": "SOXX", "VZ": "XLC", "CAT": "XLI", "AMGN": "XLV", "MS": "XLF",
     "RTX": "ITA", "PFE": "XLV", "SPGI": "XLF", "UBER": "XLI", "UNP": "IYT",
     "BKNG": "XLY", "LOW": "XLY", "HON": "XLI", "T": "XLC", "NEE": "XLU",
-    "AMAT": "SOXX", "COP": "XLE", "DHR": "XLV", "SYK": "XLV", "ETN": "XLI",
+    "AMAT": "SOXX", "COP": "XLE", "DHR": "XLV", "SYK": "IHI", "ETN": "XLI",
     "LMT": "ITA", "VRTX": "XBI", "TJX": "XLY", "BLK": "XLF", "C": "XLF",
-    "PANW": "CIBR", "MU": "SOXX", "ADI": "SOXX", "BSX": "XLV", "GILD": "XBI",
-    "MDT": "XLV", "CB": "KIE", "PLD": "XLRE", "PLTR": "IGV", "CRWD": "CIBR",
+    "PANW": "CIBR", "MU": "SOXX", "ADI": "SOXX", "BSX": "IHI", "GILD": "XBI",
+    "MDT": "IHI", "CB": "KIE", "PLD": "XLRE", "PLTR": "IGV", "CRWD": "CIBR",
     "APP": "IGV", "ABNB": "XLY", "SHOP": "XLY", "TSM": "SOXX", "ASML": "SOXX",
     "SAP": "XLK", "TMUS": "XLC", "DE": "XLI", "BMY": "XLV", "SCHW": "XLF",
     "PGR": "KIE", "ELV": "XLV", "KLAC": "SOXX", "LRCX": "SOXX", "SPCX": "ITA",  # Aerospace/defense proxy; diversified business mix remains a classification limitation.
