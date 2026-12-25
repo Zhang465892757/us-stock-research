@@ -50,6 +50,10 @@ INDUSTRY_ETF_MAP = {
     "大盘基准": BENCHMARK_ETF,
 }
 
+# 这些 ETF 是研究用代理基准，不等同于官方 GICS/行业归属；映射属于启发式分类。
+TICKER_SECTOR_ETF_BASIS = "heuristic_sector_proxy_not_official_classification"
+TICKER_SECTOR_ETF_NOTE = "Proxy benchmark selected for relative-return comparison; not an official industry classification or pure-play exposure."
+
 # 每只股票对应的行业基准 ETF；用于计算独立超额收益 Alpha = 个股涨跌幅 - 行业ETF涨跌幅
 TICKER_SECTOR_ETF = {
     "NVDA": "SOXX", "MSFT": "XLK", "AAPL": "XLK", "AMZN": "XLY", "GOOGL": "XLC",
