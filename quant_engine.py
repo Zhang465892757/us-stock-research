@@ -2059,6 +2059,7 @@ class QuantEngine:
     def _alpha_and_chain(self, ticker: str, history: pd.DataFrame) -> Dict[str, Any]:
         sector_etf = config.TICKER_SECTOR_ETF.get(ticker, config.BENCHMARK_ETF)
         chain = config.SUPPLY_CHAIN_MAP.get(ticker, {})
+        relationship_status = getattr(config, "SUPPLY_CHAIN_RELATIONSHIP_STATUS", "unverified_industry_inference")
         upstream = list(chain.get("upstream", []))
         downstream = list(chain.get("downstream", []))
 
@@ -2092,6 +2093,7 @@ class QuantEngine:
                 {
                     "ticker": peer,
                     "role": role,
+                    "relationship_status": relationship_status,
                     "change_pct": _round_opt(change, 2),
                     "as_of": peer_date,
                     "available": change is not None,
@@ -2112,6 +2114,8 @@ class QuantEngine:
             "alpha_definition": "个股涨跌幅 - 对应行业ETF涨跌幅（同一共同交易日）",
             "alpha_available": alpha_pct is not None,
             "chain": {"upstream": upstream, "downstream": downstream},
+            "chain_relationship_status": relationship_status,
+            "chain_relationship_note": "Industry-level research hypotheses; not independently verified direct supplier/customer relationships.",
             "peers": peers_out,
             "upstream_avg_change_pct": _round_opt(average(by_role["upstream"]), 2),
             "downstream_avg_change_pct": _round_opt(average(by_role["downstream"]), 2),
