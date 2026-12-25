@@ -1528,33 +1528,46 @@ class QuantEngine:
         strike = pd.to_numeric(self._option_column(raw_frame, ["strike"]), errors="coerce")
         open_interest = pd.to_numeric(
             self._option_column(raw_frame, ["openInterest", "open_interest"]), errors="coerce"
-        ).fillna(0.0)
-        volume = pd.to_numeric(self._option_column(raw_frame, ["volume"]), errors="coerce").fillna(0.0)
+        )
+        volume = pd.to_numeric(self._option_column(raw_frame, ["volume"]), errors="coerce")
         iv = pd.to_numeric(
             self._option_column(raw_frame, ["impliedVolatility", "implied_volatility"]), errors="coerce"
         )
 
         frame = pd.DataFrame(
-            {"strike": strike, "open_interest": open_interest.clip(lower=0.0), "volume": volume.clip(lower=0.0), "iv": iv}
+            {"strike": strike, "open_interest": open_interest, "volume": volume, "iv": iv}
         ).dropna(subset=["strike"])
         frame = frame[frame["strike"] > 0]
         if frame.empty:
             return frame
+
+        # 缺失/非法 OI、成交量或 IV 不得伪装成 0 或默认波动率；负值视为无效数据。
+        frame.loc[frame["open_interest"] < 0, "open_interest"] = np.nan
+        frame.loc[frame["volume"] < 0, "volume"] = np.nan
+        frame["iv_valid"] = np.isfinite(frame["iv"]) & (frame["iv"] > 0.01) & (frame["iv"] < 5.0)
+        frame["gex_input_valid"] = (
+            frame["open_interest"].notna()
+            & ((frame["open_interest"] == 0) | frame["iv_valid"])
+        )
 
         days = (pd.Timestamp(expiry).date() - date.today()).days
         tenor = max(days, 0) / 365.0
         if tenor <= 0:
             tenor = 1.0 / 365.0
 
-        sigma = frame["iv"].where((frame["iv"] > 0.01) & (frame["iv"] < 5.0), config.DEFAULT_IMPLIED_VOL)
-        sigma = sigma.fillna(config.DEFAULT_IMPLIED_VOL).to_numpy(dtype=float)
+        sigma = frame["iv"].where(frame["iv_valid"]).to_numpy(dtype=float)
         strikes = frame["strike"].to_numpy(dtype=float)
+        valid_iv = frame["iv_valid"].to_numpy(dtype=bool)
+        safe_sigma = np.where(valid_iv, sigma, 1.0)
         sqrt_t = math.sqrt(tenor)
-        d1 = (np.log(spot / strikes) + (config.RISK_FREE_RATE + 0.5 * sigma**2) * tenor) / (sigma * sqrt_t)
-        gamma = norm.pdf(d1) / (spot * sigma * sqrt_t)
-        # 估算美元 Gamma 敞口（标的每变动 1% 对应的 Delta 对冲金额，单合约乘数 100）
+        d1 = (np.log(spot / strikes) + (config.RISK_FREE_RATE + 0.5 * safe_sigma**2) * tenor) / (safe_sigma * sqrt_t)
+        gamma = norm.pdf(d1) / (spot * safe_sigma * sqrt_t)
+        gamma = np.where(valid_iv, gamma, np.nan)
+        # 估算美元 Gamma 敞口（标的每变动 1% 对应的 Delta 对冲金额，单合约乘数 100）。
+        # 没有真实 IV 或 OI 的合约不参与 GEX；上层会将不完整 GEX 标记为不可用。
         frame["gamma"] = gamma
         frame["gex"] = gamma * frame["open_interest"].to_numpy(dtype=float) * 100.0 * spot * spot * 0.01
+        frame.loc[frame["open_interest"] == 0, "gex"] = 0.0
         frame["expiry"] = expiry
         frame["right"] = right
         return frame
@@ -1656,13 +1669,13 @@ class QuantEngine:
                 last = column(prefix + "Last")
                 mid = np.where((bid > 0) & (ask > 0), (bid + ask) / 2.0, last)
                 iv = self._estimate_implied_vols(mid, spot, strikes, tenor, right)
-                oi = np.nan_to_num(column(prefix + "Openinterest"), nan=0.0)
-                volume = np.nan_to_num(column(prefix + "Volume"), nan=0.0)
+                oi = column(prefix + "Openinterest")
+                volume = column(prefix + "Volume")
                 raw = pd.DataFrame(
                     {
                         "strike": strikes,
-                        "openInterest": np.clip(oi, 0.0, None),
-                        "volume": np.clip(volume, 0.0, None),
+                        "openInterest": oi,
+                        "volume": volume,
                         "impliedVolatility": iv,
                     }
                 )
@@ -1730,16 +1743,22 @@ class QuantEngine:
 
         all_calls = pd.concat(call_frames, ignore_index=True) if call_frames else pd.DataFrame()
         all_puts = pd.concat(put_frames, ignore_index=True) if put_frames else pd.DataFrame()
+        all_frames = [frame for frame in (all_calls, all_puts) if not frame.empty]
+        oi_data_complete = bool(all_frames) and all(frame["open_interest"].notna().all() for frame in all_frames)
+        gex_data_complete = bool(all_frames) and all(frame["gex_input_valid"].all() for frame in all_frames)
+
+        def sum_known(series: pd.Series) -> float:
+            return series.sum(min_count=1)
 
         call_by_strike = (
             all_calls.groupby("strike", as_index=False)
-            .agg(call_oi=("open_interest", "sum"), call_volume=("volume", "sum"), call_gex=("gex", "sum"))
+            .agg(call_oi=("open_interest", sum_known), call_volume=("volume", sum_known), call_gex=("gex", sum_known))
             if not all_calls.empty
             else pd.DataFrame(columns=["strike", "call_oi", "call_volume", "call_gex"])
         )
         put_by_strike = (
             all_puts.groupby("strike", as_index=False)
-            .agg(put_oi=("open_interest", "sum"), put_volume=("volume", "sum"), put_gex=("gex", "sum"))
+            .agg(put_oi=("open_interest", sum_known), put_volume=("volume", sum_known), put_gex=("gex", sum_known))
             if not all_puts.empty
             else pd.DataFrame(columns=["strike", "put_oi", "put_volume", "put_gex"])
         )
@@ -1801,21 +1820,47 @@ class QuantEngine:
             for _, row in top_net_gex.iterrows()
         ]
 
+        if not oi_data_complete:
+            call_wall = None
+            put_wall = None
+            total_call_oi_out = None
+            total_put_oi_out = None
+            put_call_ratio_out = None
+        else:
+            total_call_oi_out = _round_opt(total_call_oi, 0)
+            total_put_oi_out = _round_opt(total_put_oi, 0)
+            put_call_ratio_out = _round_opt(total_put_oi / total_call_oi, 3) if total_call_oi > 0 else None
+
+        if not gex_data_complete:
+            net_gex_out = None
+            gamma_flip_out = None
+            net_gex_regime_out = None
+            top_gex_levels_out: List[Dict[str, Any]] = []
+        else:
+            net_gex_out = _round_opt(net_gex / 1e9, 3)
+            gamma_flip_out = _round_opt(gamma_flip, 2)
+            net_gex_regime_out = "正Gamma（方向假设估算，非真实做市商持仓）" if net_gex >= 0 else "负Gamma（方向假设估算，非真实做市商持仓）"
+            top_gex_levels_out = top_gex_levels
+
         result = {
             "available": True,
             "source": source,
+            "oi_data_complete": oi_data_complete,
+            "gex_available": gex_data_complete,
+            "gex_unavailable_reason": None if gex_data_complete else "至少一个合约缺少有效 OI 或有效隐含波动率；未使用默认 IV 填补",
+            "iv_fallback_used": False,
             "method": base["method"],
             "expirations": sorted(set(all_calls.get("expiry", pd.Series(dtype=str)).tolist() + all_puts.get("expiry", pd.Series(dtype=str)).tolist())),
             "errors": errors,
             "call_wall": call_wall,
             "put_wall": put_wall,
-            "total_call_oi": _round_opt(total_call_oi, 0),
-            "total_put_oi": _round_opt(total_put_oi, 0),
-            "put_call_oi_ratio": _round_opt(total_put_oi / total_call_oi, 3) if total_call_oi > 0 else None,
-            "net_gex_billion": _round_opt(net_gex / 1e9, 3),
-            "gamma_flip_estimate": _round_opt(gamma_flip, 2),
-            "net_gex_regime": "正Gamma（做市商高抛低吸，波动受抑）" if net_gex >= 0 else "负Gamma（做市商追涨杀跌，波动放大）",
-            "top_gex_levels": top_gex_levels,
+            "total_call_oi": total_call_oi_out,
+            "total_put_oi": total_put_oi_out,
+            "put_call_oi_ratio": put_call_ratio_out,
+            "net_gex_billion": net_gex_out,
+            "gamma_flip_estimate": gamma_flip_out,
+            "net_gex_regime": net_gex_regime_out,
+            "top_gex_levels": top_gex_levels_out,
             "spot_reference": _round_opt(spot, 2),
         }
         return result
