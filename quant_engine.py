@@ -946,6 +946,43 @@ class QuantEngine:
         return statement
 
     @staticmethod
+    def _statement_period_metadata(statement: Optional[pd.DataFrame]) -> Dict[str, Any]:
+        """Expose report-period dates without guessing when provider columns are not dates."""
+        if statement is None or statement.empty:
+            return {"period_end": None, "period_count": 0, "period_basis": "unavailable"}
+        dated_columns = []
+        for column in statement.columns:
+            parsed = pd.to_datetime(column, errors="coerce")
+            if not pd.isna(parsed):
+                dated_columns.append(parsed)
+        if not dated_columns:
+            return {
+                "period_end": None,
+                "period_count": len(statement.columns),
+                "period_basis": "column_labels_unverified",
+            }
+        return {
+            "period_end": max(dated_columns).date().isoformat(),
+            "period_count": len(dated_columns),
+            "period_basis": "statement_column_dates",
+        }
+
+    @staticmethod
+    def _ordered_statement_columns(statement: pd.DataFrame) -> List[Any]:
+        dated = []
+        undated = []
+        for position, column in enumerate(statement.columns):
+            parsed = pd.to_datetime(column, errors="coerce")
+            if pd.isna(parsed):
+                undated.append((position, column))
+            else:
+                dated.append((parsed, position, column))
+        if not dated:
+            return list(statement.columns)
+        dated.sort(key=lambda item: item[0], reverse=True)
+        return [item[2] for item in dated] + [item[1] for item in undated]
+
+    @staticmethod
     def _find_statement_value(statement: Optional[pd.DataFrame], labels: Sequence[str]) -> Optional[float]:
         if statement is None or statement.empty:
             return None
@@ -963,11 +1000,10 @@ class QuantEngine:
                 continue
             row = statement.loc[lookup[key]]
             if isinstance(row, pd.DataFrame):
-                row = row.iloc[:, 0]
-            values = pd.to_numeric(row, errors="coerce").dropna()
-            if not values.empty:
-                value = _to_float(values.iloc[0])
-                if value is not None:
+                row = row.iloc[0]
+            for column in QuantEngine._ordered_statement_columns(statement):
+                value = _to_float(pd.to_numeric(pd.Series([row[column]]), errors="coerce").iloc[0])
+                if value is not None and np.isfinite(value):
                     return value
         return None
 
@@ -1233,6 +1269,11 @@ class QuantEngine:
             "trailing_eps": _round_opt(info.get("trailingEps"), 2),
             "forward_eps": _round_opt(info.get("forwardEps"), 2),
             "source": self._info_source.get(ticker) or info.get("_source") or "missing",
+            "statement_periods": {
+                kind: self._statement_period_metadata(self._statement_cache.get((ticker, kind)))
+                for kind in ("income", "balance", "cashflow")
+            },
+            "info_metric_period_basis": "provider_defined_not_independently_verified",
         }
 
     @staticmethod
