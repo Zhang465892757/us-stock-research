@@ -1251,28 +1251,64 @@ class QuantEngine:
             return None, "invalid_invested_capital"
         return nopat / invested_capital * 100.0, "estimated_same_period_statement_ending_capital"
 
+    def _get_ttm_cashflow_statement(self, ticker: str) -> Optional[pd.DataFrame]:
+        """Fetch only Yahoo's explicitly trailing-twelve-month cash-flow statement."""
+        key = (ticker, "cashflow_ttm")
+        if key in self._statement_cache:
+            return self._statement_cache[key]
+
+        statement: Optional[pd.DataFrame] = None
+        try:
+            ticker_obj = self._yf_ticker(ticker)
+            candidate = getattr(ticker_obj, "ttm_cashflow", None)
+            if callable(candidate):
+                candidate = candidate()
+            if isinstance(candidate, pd.DataFrame) and not candidate.empty:
+                statement = candidate
+        except Exception as exc:
+            logger.debug("%s TTM cashflow 获取失败: %s", ticker, type(exc).__name__)
+
+        self._statement_cache[key] = statement
+        return statement
+
     def _fundamentals(self, ticker: str, spot: Optional[float] = None) -> Dict[str, Any]:
         info = self._get_info(ticker, spot=spot)
         market_cap = _to_float(info.get("marketCap"))
-        fcf = _to_float(info.get("freeCashflow"))
-        fcf_source = "info" if fcf is not None else "missing"
+        provider_fcf = _to_float(info.get("freeCashflow"))
+        cashflow_statement = self._get_ttm_cashflow_statement(ticker)
+        fcf = self._find_statement_value(cashflow_statement, ["Free Cash Flow", "FreeCashFlow"])
+        fcf_source = "ttm_cashflow_statement" if fcf is not None else "missing"
+        fcf_period_basis = "provider_reported_trailing_twelve_months" if fcf is not None else "unavailable"
         if fcf is None:
-            cashflow_statement = self._get_statement(ticker, "cashflow")
-            fcf = self._find_statement_value(cashflow_statement, ["Free Cash Flow", "FreeCashFlow"])
-            if fcf is not None:
-                fcf_source = "statement"
-            else:
-                operating_cash = self._find_statement_value(
-                    cashflow_statement, ["Operating Cash Flow", "Total Cash From Operating Activities"]
-                )
-                capex = self._find_statement_value(cashflow_statement, ["Capital Expenditure", "Capital Expenditures"])
-                if operating_cash is not None and capex is not None:
-                    fcf = operating_cash - abs(capex)
-                    fcf_source = "statement"
+            operating_cash = self._find_statement_value(
+                cashflow_statement, ["Operating Cash Flow", "Total Cash From Operating Activities"]
+            )
+            capex = self._find_statement_value(cashflow_statement, ["Capital Expenditure", "Capital Expenditures"])
+            if operating_cash is not None and capex is not None:
+                fcf = operating_cash - abs(capex)
+                fcf_source = "ttm_cashflow_statement_derived"
+                fcf_period_basis = "provider_reported_trailing_twelve_months"
+        if fcf is None and provider_fcf is not None:
+            # Keep the provider value visible, but do not use it for yield/scoring
+            # because Yahoo's .info field does not expose a verifiable period here.
+            fcf = provider_fcf
+            fcf_source = "info_period_unverified"
+            fcf_period_basis = "provider_defined_period_unverified"
 
         fcf_yield = None
-        if fcf is not None and market_cap is not None and market_cap > 0:
+        if (
+            fcf is not None
+            and fcf_period_basis == "provider_reported_trailing_twelve_months"
+            and market_cap is not None
+            and market_cap > 0
+        ):
             fcf_yield = fcf / market_cap * 100.0
+        fcf_yield_unavailable_reason = (
+            None if fcf_yield is not None
+            else "market_cap_unavailable" if fcf_period_basis == "provider_reported_trailing_twelve_months"
+            else "fcf_period_unverified" if fcf is not None
+            else "ttm_cashflow_unavailable"
+        )
 
         roe_pct = None
         raw_roe = _to_float(info.get("returnOnEquity"))
@@ -1299,7 +1335,11 @@ class QuantEngine:
             "fcf": fcf,
             "fcf_b": _round_opt(fcf / 1e9, 2) if fcf is not None else None,
             "fcf_source": fcf_source,
+            "fcf_period_basis": fcf_period_basis,
+            "fcf_period_end": self._statement_period_metadata(cashflow_statement)["period_end"],
             "fcf_yield_pct": _round_opt(fcf_yield, 2),
+            "fcf_yield_available": fcf_yield is not None,
+            "fcf_yield_unavailable_reason": fcf_yield_unavailable_reason,
             "roe_pct": _round_opt(roe_pct, 2),
             "roic_pct": _round_opt(roic_pct, 2),
             "roic_source": roic_source,
