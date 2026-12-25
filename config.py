@@ -70,7 +70,7 @@ TICKER_SECTOR_ETF = {
     "MDT": "XLV", "CB": "XLF", "PLD": "XLRE", "PLTR": "IGV", "CRWD": "CIBR",
     "APP": "IGV", "ABNB": "XLY", "SHOP": "XLY", "TSM": "SOXX", "ASML": "SOXX",
     "SAP": "XLK", "TMUS": "XLC", "DE": "XLI", "BMY": "XLV", "SCHW": "XLF",
-    "PGR": "XLF", "ELV": "XLV", "KLAC": "SOXX", "LRCX": "SOXX", "SPCX": "XLC",
+    "PGR": "XLF", "ELV": "XLV", "KLAC": "SOXX", "LRCX": "SOXX", "SPCX": "ITA",  # Aerospace/defense proxy; diversified business mix remains a classification limitation.
     "SBUX": "XLY", "MDLZ": "XLP", "APH": "XLK", "ANET": "XLK", "MELI": "XLY",
     "ANT": "IGV",
 }
