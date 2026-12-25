@@ -81,6 +81,27 @@ class DataUnavailableError(RuntimeError):
     """行情数据不足以完成量化分析时抛出。"""
 
 
+def _supply_chain_edge_metadata(ticker: str, peer: str) -> Dict[str, Any]:
+    """Return edge-level evidence; reverse lookup supports the same disclosed relationship."""
+    evidence_map = getattr(config, "SUPPLY_CHAIN_EDGE_EVIDENCE", {})
+    evidence = evidence_map.get((ticker, peer))
+    direction = "disclosed_from_company"
+    if evidence is None:
+        evidence = evidence_map.get((peer, ticker))
+        direction = "reverse_edge_view"
+    if evidence is None:
+        return {
+            "relationship_type": "industry_inference",
+            "evidence_status": "unverified_industry_inference",
+            "source_url": None,
+            "source_title": None,
+            "source_date": None,
+            "last_verified": None,
+            "evidence_direction": None,
+        }
+    return {**evidence, "evidence_direction": direction}
+
+
 def _history_data_policy(source: str) -> Dict[str, str]:
     """描述历史价格与成交量口径；不对供应商成交量做未经验证的二次调整。"""
     normalized_source = str(source or "unknown").strip().lower()
@@ -2089,11 +2110,13 @@ class QuantEngine:
             peer_date = _fmt_date(peer_history.index[-1]) if peer_history is not None and not peer_history.empty else None
             if change is not None:
                 by_role[role].append(change)
+            edge_metadata = _supply_chain_edge_metadata(ticker, peer)
             peers_out.append(
                 {
                     "ticker": peer,
                     "role": role,
-                    "relationship_status": relationship_status,
+                    "relationship_status": edge_metadata["evidence_status"],
+                    **edge_metadata,
                     "change_pct": _round_opt(change, 2),
                     "as_of": peer_date,
                     "available": change is not None,
@@ -2116,8 +2139,12 @@ class QuantEngine:
             "alpha_definition": "个股涨跌幅 - 对应行业ETF涨跌幅（同一共同交易日）",
             "alpha_available": alpha_pct is not None,
             "chain": {"upstream": upstream, "downstream": downstream},
-            "chain_relationship_status": relationship_status,
-            "chain_relationship_note": "Industry-level research hypotheses; not independently verified direct supplier/customer relationships.",
+            "chain_relationship_status": (
+                "mixed_edge_level_evidence"
+                if any(p["evidence_status"] == "verified_company_disclosure" for p in peers_out)
+                else relationship_status
+            ),
+            "chain_relationship_note": "Each peer edge carries its own evidence status; edges without cited company disclosure remain industry-level hypotheses, not verified direct supplier/customer relationships.",
             "peers": peers_out,
             "upstream_avg_change_pct": _round_opt(average(by_role["upstream"]), 2),
             "downstream_avg_change_pct": _round_opt(average(by_role["downstream"]), 2),
