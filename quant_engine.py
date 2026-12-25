@@ -1146,22 +1146,11 @@ class QuantEngine:
     # --------------------- 维度 2：基本面与大师雷达 ---------------------
     def _estimate_roic(self, ticker: str, info: Dict[str, Any]) -> Tuple[Optional[float], str]:
         direct = _to_float(info.get("returnOnInvestedCapital"))
-        if direct is not None:
-            return direct * 100.0, "info"
+        if direct is not None and np.isfinite(direct):
+            return direct * 100.0, "provider_reported_period_unverified"
 
         income = self._get_statement(ticker, "income")
         balance = self._get_statement(ticker, "balance")
-        ebit = self._find_statement_value(income, ["EBIT", "Operating Income", "OperatingIncome"])
-        if ebit is None:
-            return None, "missing"
-
-        pretax = self._find_statement_value(income, ["Pretax Income", "Income Before Tax"])
-        tax = self._find_statement_value(income, ["Tax Provision", "Income Tax Expense"])
-        tax_rate = 0.21
-        if pretax is not None and pretax > 0 and tax is not None:
-            tax_rate = float(np.clip(tax / pretax, 0.0, 0.35))
-        nopat = ebit * (1.0 - tax_rate)
-
         income_period = self._statement_period_metadata(income)
         balance_period = self._statement_period_metadata(balance)
         if (
