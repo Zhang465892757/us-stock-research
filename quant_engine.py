@@ -1318,9 +1318,11 @@ class QuantEngine:
 
         forward_pe = _to_float(info.get("forwardPE"))
         trailing_pe = _to_float(info.get("trailingPE"))
-        peg = _to_float(info.get("pegRatio"))
+        peg_provider_field = "pegRatio"
+        peg = _to_float(info.get(peg_provider_field))
         if peg is None:
-            peg = _to_float(info.get("trailingPegRatio"))
+            peg_provider_field = "trailingPegRatio"
+            peg = _to_float(info.get(peg_provider_field))
 
         raw_dividend_yield = _to_float(info.get("dividendYield"))
         raw_profit_margin = _to_float(info.get("profitMargins"))
@@ -1341,6 +1343,8 @@ class QuantEngine:
             "fcf_yield_available": fcf_yield is not None,
             "fcf_yield_unavailable_reason": fcf_yield_unavailable_reason,
             "roe_pct": _round_opt(roe_pct, 2),
+            "roe_source": "yfinance.info.returnOnEquity" if roe_pct is not None else "missing",
+            "roe_period_basis": "provider_defined_not_independently_verified" if roe_pct is not None else "unavailable",
             "roic_pct": _round_opt(roic_pct, 2),
             "roic_source": roic_source,
             "roic_period_basis": (
@@ -1358,11 +1362,45 @@ class QuantEngine:
             "profit_margin_pct": _round_opt(raw_profit_margin * 100.0, 2) if raw_profit_margin is not None else None,
             "trailing_eps": _round_opt(info.get("trailingEps"), 2),
             "forward_eps": _round_opt(info.get("forwardEps"), 2),
+            "fundamental_metric_metadata": {
+                "forward_pe": {
+                    "provider_field": "forwardPE",
+                    "period_basis": "provider_defined_not_independently_verified" if forward_pe is not None else "unavailable",
+                },
+                "trailing_pe": {
+                    "provider_field": "trailingPE",
+                    "period_basis": "provider_defined_not_independently_verified" if trailing_pe is not None else "unavailable",
+                },
+                "peg": {
+                    "provider_field": peg_provider_field if peg is not None else None,
+                    "period_basis": "provider_defined_not_independently_verified" if peg is not None else "unavailable",
+                },
+                "profit_margin_pct": {
+                    "provider_field": "profitMargins",
+                    "period_basis": "provider_defined_not_independently_verified" if raw_profit_margin is not None else "unavailable",
+                },
+                "dividend_yield_pct": {
+                    "provider_field": "dividendYield",
+                    "period_basis": "provider_defined_not_independently_verified" if raw_dividend_yield is not None else "unavailable",
+                },
+                "price_to_book": {
+                    "provider_field": "priceToBook",
+                    "period_basis": "provider_defined_not_independently_verified" if _to_float(info.get("priceToBook")) is not None else "unavailable",
+                },
+                "trailing_eps": {
+                    "provider_field": "trailingEps",
+                    "period_basis": "provider_defined_not_independently_verified" if _to_float(info.get("trailingEps")) is not None else "unavailable",
+                },
+                "forward_eps": {
+                    "provider_field": "forwardEps",
+                    "period_basis": "provider_defined_not_independently_verified" if _to_float(info.get("forwardEps")) is not None else "unavailable",
+                },
+            },
             "source": self._info_source.get(ticker) or info.get("_source") or "missing",
             "statement_periods": {
                 kind: self._statement_period_metadata(self._statement_cache.get((ticker, kind)))
                 for kind in ("income", "balance", "cashflow")
-            },
+            } | {"cashflow_ttm": self._statement_period_metadata(cashflow_statement)},
             "info_metric_period_basis": "provider_defined_not_independently_verified",
         }
 
