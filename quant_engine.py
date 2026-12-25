@@ -745,30 +745,13 @@ class QuantEngine:
         equity = table_row("balanceSheetTable", ["Total Equity", "Stock Holders Equity", "Total Stockholders Equity"])
 
         fcf = (ocf - abs(capex)) * scale if ocf is not None and capex is not None else None
-        total_debt = (
-            ((short_debt or 0.0) + (long_debt or 0.0)) * scale
-            if short_debt is not None or long_debt is not None
-            else None
-        )
-        total_cash = (
-            ((cash or 0.0) + (short_investments or 0.0)) * scale
-            if cash is not None or short_investments is not None
-            else None
-        )
-        roe = (net_income / equity) if net_income is not None and equity and equity > 0 else None
-        tax_rate = 0.21
-        if pretax is not None and pretax > 0 and tax is not None:
-            tax_rate = float(np.clip(tax / pretax, 0.0, 0.35))
+        # Nasdaq's current table-row parser does not establish fiscal-period
+        # alignment across income and balance-sheet tables. Do not synthesize
+        # ROIC from potentially mismatched periods or incomplete debt/cash rows.
+        total_debt = None
+        total_cash = None
         roic: Optional[float] = None
-        if (
-            ebit is not None
-            and equity is not None
-            and total_debt is not None
-            and total_cash is not None
-        ):
-            invested_capital = total_debt + equity * scale - total_cash
-            if invested_capital > 0:
-                roic = ebit * scale * (1.0 - tax_rate) / invested_capital
+        roe = (net_income / equity) if net_income is not None and equity and equity > 0 else None
 
         yearly_rows = (((forecast_payload.get("data") or {}).get("yearlyForecast") or {}).get("rows") or [])
         forecasts: List[Tuple[str, float]] = []
@@ -1163,25 +1146,34 @@ class QuantEngine:
     # --------------------- 维度 2：基本面与大师雷达 ---------------------
     def _estimate_roic(self, ticker: str, info: Dict[str, Any]) -> Tuple[Optional[float], str]:
         direct = _to_float(info.get("returnOnInvestedCapital"))
-        if direct is not None:
-            return direct * 100.0, "info"
+        if direct is not None and np.isfinite(direct):
+            return direct * 100.0, "provider_reported_period_unverified"
 
         income = self._get_statement(ticker, "income")
         balance = self._get_statement(ticker, "balance")
-        ebit = self._find_statement_value(income, ["EBIT", "Operating Income", "OperatingIncome"])
-        if ebit is None:
-            return None, "missing"
+        income_period = self._statement_period_metadata(income)
+        balance_period = self._statement_period_metadata(balance)
+        if (
+            income_period["period_basis"] != "statement_column_dates"
+            or balance_period["period_basis"] != "statement_column_dates"
+            or not income_period["period_end"]
+            or income_period["period_end"] != balance_period["period_end"]
+        ):
+            return None, "statement_period_mismatch_or_unverified"
 
+        ebit = self._find_statement_value(income, ["EBIT", "Operating Income", "OperatingIncome"])
         pretax = self._find_statement_value(income, ["Pretax Income", "Income Before Tax"])
         tax = self._find_statement_value(income, ["Tax Provision", "Income Tax Expense"])
-        tax_rate = 0.21
-        if pretax is not None and pretax > 0 and tax is not None:
-            tax_rate = float(np.clip(tax / pretax, 0.0, 0.35))
+        if ebit is None or pretax is None or tax is None or pretax <= 0:
+            return None, "missing_income_tax_inputs"
+        tax_rate = tax / pretax
+        if not np.isfinite(tax_rate) or tax_rate < 0.0 or tax_rate > 0.60:
+            return None, "invalid_effective_tax_rate"
         nopat = ebit * (1.0 - tax_rate)
 
-        total_debt = _to_float(info.get("totalDebt"))
-        if total_debt is None:
-            total_debt = self._find_statement_value(balance, ["Total Debt"])
+        # Never mix provider .info values with statement values: all capital inputs
+        # must come from the same dated balance-sheet statement.
+        total_debt = self._find_statement_value(balance, ["Total Debt"])
         equity = self._find_statement_value(
             balance,
             [
@@ -1191,22 +1183,20 @@ class QuantEngine:
                 "Total Equity Gross Minority Interest",
             ],
         )
-        cash = _to_float(info.get("totalCash"))
-        if cash is None:
-            cash = self._find_statement_value(
-                balance,
-                [
-                    "Cash And Cash Equivalents",
-                    "Cash Cash Equivalents And Short Term Investments",
-                    "Cash Financial",
-                ],
-            )
+        cash = self._find_statement_value(
+            balance,
+            [
+                "Cash And Cash Equivalents",
+                "Cash Cash Equivalents And Short Term Investments",
+                "Cash Financial",
+            ],
+        )
         if total_debt is None or equity is None or cash is None:
-            return None, "missing"
+            return None, "missing_same_period_balance_inputs"
         invested_capital = total_debt + equity - cash
-        if invested_capital <= 0:
-            return None, "missing"
-        return nopat / invested_capital * 100.0, "estimated_from_statements"
+        if not np.isfinite(invested_capital) or invested_capital <= 0:
+            return None, "invalid_invested_capital"
+        return nopat / invested_capital * 100.0, "estimated_same_period_statement_ending_capital"
 
     def _fundamentals(self, ticker: str, spot: Optional[float] = None) -> Dict[str, Any]:
         info = self._get_info(ticker, spot=spot)
@@ -1260,6 +1250,13 @@ class QuantEngine:
             "roe_pct": _round_opt(roe_pct, 2),
             "roic_pct": _round_opt(roic_pct, 2),
             "roic_source": roic_source,
+            "roic_period_basis": (
+                "provider_reported_period_unverified"
+                if roic_source == "provider_reported_period_unverified"
+                else "same_dated_income_and_balance_statements_ending_capital"
+                if roic_source == "estimated_same_period_statement_ending_capital"
+                else "unavailable"
+            ),
             "forward_pe": _round_opt(forward_pe, 2),
             "trailing_pe": _round_opt(trailing_pe, 2),
             "peg": _round_opt(peg, 2),
