@@ -29,6 +29,13 @@ class UniverseMappingIntegrityTests(unittest.TestCase):
             self.assertTrue(set(relationships.get("upstream", [])).issubset(universe))
             self.assertTrue(set(relationships.get("downstream", [])).issubset(universe))
 
+    def test_sector_etf_mapping_is_disclosed_as_heuristic_proxy(self):
+        self.assertEqual(
+            config.TICKER_SECTOR_ETF_BASIS,
+            "heuristic_sector_proxy_not_official_classification",
+        )
+        self.assertIn("not an official industry classification", config.TICKER_SECTOR_ETF_NOTE)
+
     def test_spacex_uses_aerospace_defense_proxy_not_communications(self):
         self.assertEqual(config.TICKER_SECTOR_ETF["SPCX"], "ITA")
 
