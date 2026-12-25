@@ -45,6 +45,32 @@ class RoicPeriodSourceIntegrityTests(unittest.TestCase):
         self.assertAlmostEqual(value, 80.0 / 220.0 * 100.0)
         self.assertEqual(source, "estimated_same_period_statement_ending_capital")
 
+    def test_missing_latest_period_tax_is_not_filled_from_older_period(self):
+        income = pd.DataFrame(
+            [[100.0, 90.0], [100.0, 90.0], [None, 18.0]],
+            index=["EBIT", "Pretax Income", "Tax Provision"],
+            columns=["2025-12-31", "2024-12-31"],
+        )
+        engine = self._engine(income, self._balance())
+
+        value, source = engine._estimate_roic("TEST", {})
+
+        self.assertIsNone(value)
+        self.assertEqual(source, "missing_income_tax_inputs")
+
+    def test_missing_latest_balance_value_is_not_filled_from_older_period(self):
+        balance = pd.DataFrame(
+            [[None, 50.0], [200.0, 180.0], [30.0, 25.0]],
+            index=["Total Debt", "Stockholders Equity", "Cash And Cash Equivalents"],
+            columns=["2025-12-31", "2024-12-31"],
+        )
+        engine = self._engine(self._income(), balance)
+
+        value, source = engine._estimate_roic("TEST", {})
+
+        self.assertIsNone(value)
+        self.assertEqual(source, "missing_same_period_balance_inputs")
+
     def test_provider_roic_is_explicitly_marked_period_unverified(self):
         engine = self._engine(None, None)
 
