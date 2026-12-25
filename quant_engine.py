@@ -2107,6 +2107,8 @@ class QuantEngine:
         return {
             "stock_daily_change_pct": _round_opt(daily_return_pct(history), 2),
             "sector_etf": sector_etf,
+            "sector_etf_basis": getattr(config, "TICKER_SECTOR_ETF_BASIS", "unknown"),
+            "sector_etf_note": getattr(config, "TICKER_SECTOR_ETF_NOTE", "Benchmark classification basis unavailable."),
             "alpha_date": _fmt_date(alpha_date),
             "alpha_stock_return_pct": _round_opt(stock_ret, 2),
             "sector_etf_change_pct": _round_opt(etf_ret, 2),
