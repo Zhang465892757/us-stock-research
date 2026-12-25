@@ -8,7 +8,7 @@ class ProviderFundamentalMetadataTests(unittest.TestCase):
     def _engine(info):
         engine = QuantEngine.__new__(QuantEngine)
         engine._statement_cache = {}
-        engine._info_source = {}
+        engine._info_source = {"TEST": "yfinance"}
         engine._get_info = lambda ticker, spot=None: info
         engine._get_ttm_cashflow_statement = lambda ticker: None
         engine._estimate_roic = lambda ticker, data: (None, "unavailable")
@@ -38,6 +38,19 @@ class ProviderFundamentalMetadataTests(unittest.TestCase):
         self.assertEqual(metadata["profit_margin_pct"]["provider_field"], "profitMargins")
         self.assertEqual(metadata["trailing_eps"]["provider_field"], "trailingEps")
         self.assertEqual(metadata["forward_eps"]["provider_field"], "forwardEps")
+
+    def test_roe_source_metadata_uses_actual_provider_source(self):
+        engine = self._engine({"returnOnEquity": 0.22})
+        engine._info_source["TEST"] = "nasdaq"
+        result = engine._fundamentals("TEST")
+
+        self.assertEqual(result["roe_pct"], 22.0)
+        self.assertEqual(result["roe_source"], "nasdaq.info.returnOnEquity")
+        self.assertEqual(result["roe_period_basis"], "provider_defined_not_independently_verified")
+
+        engine._info_source["TEST"] = "yfinance+nasdaq"
+        mixed = engine._fundamentals("TEST")
+        self.assertEqual(mixed["roe_source"], "yfinance.info.returnOnEquity")
 
     def test_missing_info_metrics_are_marked_unavailable_not_period_verified(self):
         result = self._engine({"marketCap": 1000.0})._fundamentals("TEST")
